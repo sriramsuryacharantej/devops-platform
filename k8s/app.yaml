@@ -1,0 +1,111 @@
+apiVersion: v1
+kind: Service
+metadata: {name: db, namespace: app}
+spec:
+  clusterIP: None
+  selector: {app: db}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: db, namespace: app}
+spec:
+  serviceName: db
+  selector: {matchLabels: {app: db}}
+  template:
+    metadata: {labels: {app: db}}
+    spec:
+      imagePullSecrets: [{name: ghcr}]
+      containers:
+        - name: db
+          image: ${IMAGE_PREFIX}-db:${TAG}
+          env:
+            - {name: POSTGRES_DB, value: app}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: db, key: password}}}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+          readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}}
+          livenessProbe: {exec: {command: [pg_isready, -U, postgres]}, initialDelaySeconds: 30}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources: {requests: {storage: 5Gi}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: db, namespace: app}
+spec:
+  podSelector: {matchLabels: {app: db}}
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: backend}}}]
+      ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: backend, namespace: app}
+spec:
+  replicas: 2
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: backend}}
+  template:
+    metadata: {labels: {app: backend}}
+    spec:
+      imagePullSecrets: [{name: ghcr}]
+      containers:
+        - name: backend
+          image: ${IMAGE_PREFIX}-backend:${TAG}
+          ports: [{containerPort: 3000}]
+          env:
+            - {name: PGHOST, value: db}
+            - {name: PGUSER, value: postgres}
+            - {name: PGDATABASE, value: app}
+            - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: db, key: password}}}
+          readinessProbe: {httpGet: {path: /readyz, port: 3000}}
+          livenessProbe: {httpGet: {path: /healthz, port: 3000}}
+          resources: {requests: {cpu: 50m, memory: 96Mi}, limits: {memory: 256Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: frontend, namespace: app}
+spec:
+  replicas: 2
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: frontend}}
+  template:
+    metadata: {labels: {app: frontend}}
+    spec:
+      imagePullSecrets: [{name: ghcr}]
+      containers:
+        - name: frontend
+          image: ${IMAGE_PREFIX}-frontend:${TAG}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: backend, namespace: app}
+spec:
+  selector: {app: backend}
+  ports: [{port: 3000}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: frontend, namespace: app}
+spec:
+  selector: {app: frontend}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: web, namespace: app}
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - {path: /api, pathType: Prefix, backend: {service: {name: backend, port: {number: 3000}}}}
+          - {path: /, pathType: Prefix, backend: {service: {name: frontend, port: {number: 80}}}}

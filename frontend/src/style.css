@@ -1,0 +1,8 @@
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#eef3f4;color:#14282f}
+main{max-width:36rem;margin:auto;padding:2rem 1rem}
+form{display:flex;gap:.5rem}
+input,button{font:inherit;padding:.6rem .8rem;border:2px solid #14525c;border-radius:4px}
+input{flex:1;min-width:0}
+button{background:#14525c;color:#fff}
+ul{list-style:none;padding:0}
+li{padding:.6rem 0;border-bottom:1px solid #b9cdd1}
